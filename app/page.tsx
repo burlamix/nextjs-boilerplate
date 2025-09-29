@@ -1,11 +1,14 @@
 'use client';
 
 import { useState } from 'react';
+import { connect } from 'mqtt/dist/mqtt.min';
 
 export default function SnowflakeOpenflowDemo() {
   const [rating, setRating] = useState(3);
   const [comment, setComment] = useState('');
   const [comments, setComments] = useState<string[]>([]);
+  const [isConnecting, setIsConnecting] = useState(false);
+  const [connectionStatus, setConnectionStatus] = useState<string>('');
 
   const handleStarClick = (starNumber: number) => {
     setRating(starNumber);
@@ -14,8 +17,83 @@ export default function SnowflakeOpenflowDemo() {
   const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault();
     if (comment.trim()) {
+      // Add comment to local display
       setComments([...comments, comment.trim()]);
+      
+      // Send MQTT message
+      sendMQTTMessage(rating, comment.trim());
+      
       setComment('');
+    }
+  };
+
+  const sendMQTTMessage = (rating: number, comment: string) => {
+    setIsConnecting(true);
+    setConnectionStatus('Connecting to MQTT broker...');
+
+    // MQTT broker configuration - using a public WebSocket-enabled broker
+    const brokerUrl = 'wss://test.mosquitto.org:8081';
+    
+    try {
+      // Connect to MQTT broker
+      const client = connect(brokerUrl, {
+        clientId: `snowflake_demo_${Math.random().toString(16).substr(2, 8)}`,
+        clean: true,
+        connectTimeout: 4000,
+        reconnectPeriod: 0, // Disable automatic reconnection for demo
+      });
+
+      client.on('connect', () => {
+        setConnectionStatus('Connected! Sending message...');
+        
+        // Prepare the message payload
+        const messagePayload = {
+          timestamp: new Date().toISOString(),
+          rating: rating,
+          comment: comment,
+          source: 'Snowflake Openflow Demo',
+          clientId: client.options.clientId
+        };
+
+        // Publish to MQTT topic
+        const topic = 'snowflake/openflow/demo/feedback';
+        client.publish(topic, JSON.stringify(messagePayload), { qos: 0 }, (err) => {
+          if (err) {
+            console.error('MQTT Publish Error:', err);
+            setConnectionStatus('Error sending message');
+          } else {
+            console.log('MQTT Message sent successfully:', messagePayload);
+            setConnectionStatus('Message sent successfully!');
+          }
+          
+          // Close connection after publishing
+          client.end();
+          setIsConnecting(false);
+          
+          // Clear status after 3 seconds
+          setTimeout(() => setConnectionStatus(''), 3000);
+        });
+      });
+
+      client.on('error', (err) => {
+        console.error('MQTT Connection Error:', err);
+        setConnectionStatus('Failed to connect to MQTT broker');
+        setIsConnecting(false);
+        client.end();
+        
+        // Clear status after 3 seconds
+        setTimeout(() => setConnectionStatus(''), 3000);
+      });
+
+      client.on('close', () => {
+        setIsConnecting(false);
+      });
+
+    } catch (error) {
+      console.error('MQTT Setup Error:', error);
+      setConnectionStatus('Error setting up MQTT connection');
+      setIsConnecting(false);
+      setTimeout(() => setConnectionStatus(''), 3000);
     }
   };
 
@@ -85,12 +163,30 @@ export default function SnowflakeOpenflowDemo() {
             />
             <button
               type="submit"
-              className="px-4 py-2 bg-blue-600 text-white rounded-md hover:bg-blue-700 transition-colors duration-200 focus:outline-none focus:ring-2 focus:ring-blue-500 focus:ring-offset-2"
+              disabled={isConnecting}
+              className={`px-4 py-2 text-white rounded-md transition-colors duration-200 focus:outline-none focus:ring-2 focus:ring-blue-500 focus:ring-offset-2 ${
+                isConnecting 
+                  ? 'bg-gray-400 cursor-not-allowed' 
+                  : 'bg-blue-600 hover:bg-blue-700'
+              }`}
             >
-              Submit
+              {isConnecting ? 'Sending...' : 'Submit'}
             </button>
           </form>
         </div>
+
+        {/* MQTT Connection Status */}
+        {connectionStatus && (
+          <div className={`text-center text-sm p-2 rounded-md ${
+            connectionStatus.includes('Error') || connectionStatus.includes('Failed')
+              ? 'bg-red-100 text-red-700'
+              : connectionStatus.includes('success')
+              ? 'bg-green-100 text-green-700'
+              : 'bg-blue-100 text-blue-700'
+          }`}>
+            {connectionStatus}
+          </div>
+        )}
 
         {/* Rating Display */}
         <div className="text-center text-sm text-gray-600">
@@ -109,6 +205,9 @@ export default function SnowflakeOpenflowDemo() {
           >
             demo.alexander-frank.de
           </a>
+        </p>
+        <p className="mt-2">
+          ✨ Enhanced with MQTT messaging - Comments are sent to topic: <code className="bg-gray-100 px-1 rounded">snowflake/openflow/demo/feedback</code>
         </p>
       </div>
     </div>
